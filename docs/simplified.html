@@ -296,6 +296,55 @@
                 <li>Any other entry that does not yet exist on the matched child <em>is</em> added &mdash; for example <code>nullCheckEnabled</code> or <code>ordered</code>.</li>
                 <li>Existing values on a matched child may not be overwritten, except for <code>boost</code>, <code>weight</code>, <code>secure</code>, <code>useInSuggest</code>, <code>useInExcerpt</code>, <code>useInSpellcheck</code>, <code>nodeScopeIndex</code>, and <code>dynamicBoost</code>.</li>
             </ul>
+            <h3 id="external-file-support">External File Support</h3>
+            <p>
+                The <code>diff.json</code> file may contain references to external files that are stored separately,
+                such as synonym files. For example, an index definition can contain the following analyzer configuration:
+            </p>
+<pre>
+"analyzers": {
+    "default": {
+        "tokenizer": {
+            "name": "Standard"
+        },
+        "filters": {
+            "LowerCase": {},
+            "WordDelimiter": {},
+            "PorterStem": {},
+            "Synonym": {
+                "ignoreCase": true,
+                "synonyms": "synonym.txt",
+                "synonym.txt": {
+                    "jcr:primaryType": "nt:file",
+                    "jcr:content": {
+                        "jcr:data": ":file:synonym.txt",
+                        "jcr:mimeType": "text/plain",
+                        "jcr:primaryType": "nt:resource"
+                    }
+                }
+            }
+        }
+    }
+}
+</pre>
+            <p>
+                The value <code>:file:synonym.txt</code> refers to an external file named <code>synonym.txt</code>
+                in the same directory as <code>diff.json</code>.
+                The <code>.content.xml</code> file needs to include the complete list of files.
+                In this example, it must list both <code>diff.json</code> and <code>synonym.txt</code>:
+            </p>
+<pre>
+&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;jcr:root
+        xmlns:jcr="http://www.jcp.org/jcr/1.0"
+        xmlns:nt="http://www.jcp.org/jcr/nt/1.0"
+        jcr:primaryType="nt:unstructured"
+        type="lucene" includedPaths="/same" queryPaths="/same" async="async"&gt;
+    &lt;diff.json   jcr:primaryType="nt:file"/&gt;
+    &lt;synonym.txt jcr:primaryType="nt:file"/&gt;
+&lt;/jcr:root&gt;
+</pre>
+
             <h3 id="merging-details">Merging Details</h3>
             <p>In addition, the following rules are used when merging. In most cases, they are irrelevant, but listed here for completeness.</p>
             <ul>
