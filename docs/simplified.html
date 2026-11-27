@@ -294,7 +294,7 @@
                 <li>If no match is found, a new child is created.</li>
                 <li>On a matched (existing) indexed property, the following may neither be added nor changed: <code>isRegexp</code>, <code>index</code>, <code>function</code>, <code>name</code>. This prevents changing how an existing property is indexed.</li>
                 <li>Any other entry that does not yet exist on the matched child <em>is</em> added &mdash; for example <code>nullCheckEnabled</code> or <code>ordered</code>.</li>
-                <li>Existing values on a matched child may not be overwritten, except for <code>boost</code>, <code>weight</code>, and <code>secure</code>.</li>
+                <li>Existing values on a matched child may not be overwritten, except for <code>boost</code>, <code>weight</code>, <code>secure</code>, <code>useInSuggest</code>, <code>useInExcerpt</code>, <code>useInSpellcheck</code>, <code>nodeScopeIndex</code>, and <code>dynamicBoost</code>.</li>
             </ul>
             <h3 id="merging-details">Merging Details</h3>
             <p>In addition, the following rules are used when merging. In most cases, they are irrelevant, but listed here for completeness.</p>
