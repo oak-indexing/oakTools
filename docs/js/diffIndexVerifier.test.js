@@ -114,6 +114,64 @@ runner.test('verifyName should PASS for valid names', function() {
     }
 });
 
+runner.test('empty index fragments should PASS without non-empty validation', function() {
+    const lines = validateDiffIndex({ "damAssetLucene": {} });
+
+    this.assertEqual(lines.filter(l => l.includes(': FAIL')), []);
+    this.assertEqual(lines.filter(l => l.startsWith('validateNonEmpty')), []);
+});
+
+runner.test('empty analyzer filter nodes should PASS without non-empty validation', function() {
+    const input = {
+        "damAssetLucene": {
+            "deprecated": true,
+            "indexRules": {
+                "dam:Asset": {
+                    "properties": {
+                        "testing": {
+                            "useInSuggest": true,
+                            "facets": true,
+                            "name": "jcr:content/metadata/test",
+                            "propertyIndex": true
+                        }
+                    }
+                }
+            },
+            "suggestions": {
+                "suggestUpdateFrequencyMinutes": 1
+            },
+            "analyzers": {
+                "default": {
+                    "tokenizer": {
+                        "name": "Standard"
+                    },
+                    "filters": {
+                        "LowerCase": {},
+                        "WordDelimiter": {},
+                        "PorterStem": {},
+                        "Synonym": {
+                            "ignoreCase": true,
+                            "synonyms": "synonym.txt",
+                            "synonym.txt": {
+                                "jcr:primaryType": "nt:file",
+                                "jcr:content": {
+                                    "jcr:data": ":file:synonym.txt",
+                                    "jcr:mimeType": "text/plain",
+                                    "jcr:primaryType": "nt:resource"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const lines = validateDiffIndex(input);
+
+    this.assertEqual(lines.filter(l => l.includes(': FAIL')), []);
+    this.assertEqual(lines.filter(l => l.startsWith('validateNonEmpty')), []);
+});
+
 // Run the tests
 if (require.main === module) {
     runner.run().catch(console.error);

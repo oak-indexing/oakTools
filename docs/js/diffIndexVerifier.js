@@ -75,12 +75,6 @@ const KNOWN_NAMES = new Set([
     'workflowMetaDataIndex',
 ]);
 
-function hasEmptyObject(obj) {
-    if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return false;
-    if (Object.keys(obj).length === 0) return true;
-    return Object.values(obj).some(v => hasEmptyObject(v));
-}
-
 function hasColonKey(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
     for (const key of Object.keys(obj)) {
@@ -243,17 +237,6 @@ function validateDiffIndex(parsed) {
     }
     if (!keyNameFailed) {
         lines.push('validateKeyName: OK');
-    }
-
-    let nonEmptyFailed = false;
-    for (const k of keys) {
-        if (hasEmptyObject(parsed[k])) {
-            nonEmptyFailed = true;
-            lines.push(`validateNonEmpty: FAIL "${k}" — Empty nodes / objects are not currently supported. Use { "jcr:primaryType": "nam:nt:unstructured" } instead of {}.`);
-        }
-    }
-    if (!nonEmptyFailed) {
-        lines.push('validateNonEmpty: OK');
     }
 
     return lines;
