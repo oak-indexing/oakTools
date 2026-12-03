@@ -75,6 +75,8 @@ const KNOWN_NAMES = new Set([
     'workflowMetaDataIndex',
 ]);
 
+const TIKA_CONFIG_EXAMPLE = '\nUse the following Tika configuration:\n"tika": {\n            "config.xml": {\n                "jcr:primaryType": "nt:file",\n                "jcr:content": {\n                    "jcr:primaryType": "nt:resource",\n                    "jcr:data": ":blobId:PHByb3BlcnRpZXM+CiAgPGRldGVjdG9ycz4KICAgIDxkZXRlY3RvciBjbGFzcz0ib3JnLmFwYWNoZS50aWthLmRldGVjdC5UeXBlRGV0ZWN0b3IiLz4KICA8L2RldGVjdG9ycz4KICA8cGFyc2Vycz4KICAgIDxwYXJzZXIgY2xhc3M9Im9yZy5hcGFjaGUudGlrYS5wYXJzZXIuRGVmYXVsdFBhcnNlciI+CiAgICAgIDxtaW1lPnRleHQvcGxhaW48L21pbWU+CiAgICAgIDxtaW1lPnRleHQvdnR0PC9taW1lPgogICAgPC9wYXJzZXI+CiAgPC9wYXJzZXJzPgogIDxzZXJ2aWNlLWxvYWRlciBpbml0aWFsaXphYmxlUHJvYmxlbUhhbmRsZXI9Imlnbm9yZSIgZHluYW1pYz0idHJ1ZSIvPgo8L3Byb3BlcnRpZXM+",\n                    "jcr:lastModifiedBy": "admin",\n                    "jcr:mimeType": "text/xml"\n                }\n            }\n        }';
+
 function hasColonKey(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
     for (const key of Object.keys(obj)) {
@@ -85,6 +87,10 @@ function hasColonKey(obj) {
 
 function toSortedArray(value) {
     return (Array.isArray(value) ? value : [value]).slice().sort();
+}
+
+function isObjectNode(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function hasInvalidNameChars(key) {
@@ -154,6 +160,38 @@ function validateDiffIndex(parsed) {
         lines.push('validateQueryPaths: OK');
     }
 
+    let doublePropertiesFailed = false;
+    for (const k of keys) {
+        const idx = parsed[k];
+        if (!isObjectNode(idx)) continue;
+        const issues = [];
+        function checkDoubleProperty(node, property, path) {
+            if (!isObjectNode(node)) return;
+            const value = node[property];
+            if (typeof value === 'string' && value.startsWith('{Double}')) {
+                issues.push(`${path} must be a JSON number without the "{Double}" prefix (for example, "${property}": 2.0)`);
+            }
+        }
+        for (const property of ['costPerExecution', 'costPerEntry']) {
+            checkDoubleProperty(idx, property, property);
+        }
+        if (isObjectNode(idx.indexRules)) {
+            for (const [type, rule] of Object.entries(idx.indexRules)) {
+                if (!isObjectNode(rule) || !isObjectNode(rule.properties)) continue;
+                for (const [name, definition] of Object.entries(rule.properties)) {
+                    checkDoubleProperty(definition, 'boost', `indexRules/${type}/properties/${name}/boost`);
+                }
+            }
+        }
+        if (issues.length > 0) {
+            doublePropertiesFailed = true;
+            lines.push(`validateDoubleProperties: FAIL "${k}" — ${issues.join('; ')}`);
+        }
+    }
+    if (!doublePropertiesFailed) {
+        lines.push('validateDoubleProperties: OK');
+    }
+
     let tikaConfigFailed = false;
     for (const k of keys) {
         const idx = parsed[k];
@@ -163,7 +201,34 @@ function validateDiffIndex(parsed) {
             Object.keys(aggregates).some(a => TIKA_AGGREGATE_TYPES.has(a));
         if (k.includes('.') && hasTikaAggregate && !('tika' in idx)) {
             tikaConfigFailed = true;
-            lines.push(`validateTikaConfig: FAIL "${k}" — the index has an aggregate definition, but no matching Tika configuration. Preferrably, extend one of the existing out-of-the-box indexes instead of creating a custom index, or add a Tika configuration.\nUse the following Tika configuration:\n"tika": {\n            "config.xml": {\n                "jcr:primaryType": "nt:file",\n                "jcr:content": {\n                    "jcr:primaryType": "nt:resource",\n                    "jcr:data": ":blobId:PHByb3BlcnRpZXM+CiAgPGRldGVjdG9ycz4KICAgIDxkZXRlY3RvciBjbGFzcz0ib3JnLmFwYWNoZS50aWthLmRldGVjdC5UeXBlRGV0ZWN0b3IiLz4KICA8L2RldGVjdG9ycz4KICA8cGFyc2Vycz4KICAgIDxwYXJzZXIgY2xhc3M9Im9yZy5hcGFjaGUudGlrYS5wYXJzZXIuRGVmYXVsdFBhcnNlciI+CiAgICAgIDxtaW1lPnRleHQvcGxhaW48L21pbWU+CiAgICAgIDxtaW1lPnRleHQvdnR0PC9taW1lPgogICAgPC9wYXJzZXI+CiAgPC9wYXJzZXJzPgogIDxzZXJ2aWNlLWxvYWRlciBpbml0aWFsaXphYmxlUHJvYmxlbUhhbmRsZXI9Imlnbm9yZSIgZHluYW1pYz0idHJ1ZSIvPgo8L3Byb3BlcnRpZXM+",\n                    "jcr:lastModifiedBy": "admin",\n                    "jcr:mimeType": "text/xml"\n                }\n            }\n        }`);
+            lines.push(`validateTikaConfig: FAIL "${k}" — the index has an aggregate definition, but no matching Tika configuration. Preferrably, extend one of the existing out-of-the-box indexes instead of creating a custom index, or add a Tika configuration.${TIKA_CONFIG_EXAMPLE}`);
+        }
+        if (isObjectNode(idx) && 'tika' in idx) {
+            const issues = [];
+            const tika = idx.tika;
+            if (!isObjectNode(tika)) {
+                issues.push('tika must be an object');
+            } else {
+                const config = tika['config.xml'];
+                if (!isObjectNode(config)) {
+                    issues.push('tika/config.xml must be an object');
+                } else {
+                    if (config['jcr:primaryType'] !== 'nt:file') issues.push('tika/config.xml/jcr:primaryType must be "nt:file"');
+                    const content = config['jcr:content'];
+                    if (!isObjectNode(content)) {
+                        issues.push('tika/config.xml/jcr:content must be an object');
+                    } else {
+                        if (content['jcr:primaryType'] !== 'nt:resource') issues.push('tika/config.xml/jcr:content/jcr:primaryType must be "nt:resource"');
+                        if (!('jcr:data' in content)) issues.push('tika/config.xml/jcr:content/jcr:data is required');
+                        if (!('jcr:lastModifiedBy' in content)) issues.push('tika/config.xml/jcr:content/jcr:lastModifiedBy is required');
+                        if (content['jcr:mimeType'] !== 'text/xml') issues.push('tika/config.xml/jcr:content/jcr:mimeType must be "text/xml"');
+                    }
+                }
+            }
+            if (issues.length > 0) {
+                tikaConfigFailed = true;
+                lines.push(`validateTikaConfig: FAIL "${k}" — ${issues.join('; ')}${TIKA_CONFIG_EXAMPLE}`);
+            }
         }
     }
     if (!tikaConfigFailed) {
