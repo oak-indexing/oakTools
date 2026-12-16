@@ -255,6 +255,20 @@
                 <li>When migrating to simplified index management, if an index no longer needs to be customized, for example <code>ntBaseLucene</code> or <code>cqPageLucene</code>, 
                     then see <a href="https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/indexing#removing-an-index">Removing an Index</a>.
             </ul>
+
+            <h3 id="removing-a-customization">Removing a Customization or Custom Index</h3>
+            <ul>
+                <li>To disable an index that was configured with simplified index management
+                    (either a customization of an OOTB index, or a fully custom index),
+                    remove the relevant entry from the <code>diff.json</code> file.
+                    The index is then disabled, and will eventually be removed by the system.</li>
+                <li>To remove a single property from a customization, delete it from the <code>diff.json</code> file.
+                    This creates a new version of the index without that property.</li>
+                <li>To disable all customizations and custom indexes that were done with simplified index management,
+                    use <code>{}</code> as the <code>diff.json</code>.
+                    Removing the <code>diff.index</code> node itself does <strong>not</strong> work:
+                    the current configuration is kept as is.</li>
+            </ul>
             
             <h2 id="merge-rules">Merge Rules</h2>
             <p>

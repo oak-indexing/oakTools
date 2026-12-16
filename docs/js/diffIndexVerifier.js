@@ -93,6 +93,43 @@ function isObjectNode(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Analyzer charFilters and filters (see https://jackrabbit.apache.org/oak/docs/query/lucene.html#analyzers)
+// and their properties that reference files
+const ANALYZER_FILE_PROPERTIES = {
+    charFilters: {
+        'Mapping': ['mapping'],
+    },
+    filters: {
+        'Synonym': ['synonyms'],
+        'Stop': ['words'],
+        'HunspellStem': ['dictionary', 'affix'],
+    },
+};
+
+function isValidFileNode(node) {
+    return isObjectNode(node) &&
+        node['jcr:primaryType'] === 'nt:file' &&
+        isObjectNode(node['jcr:content']) &&
+        'jcr:data' in node['jcr:content'];
+}
+
+function analyzerFileExample(filterName, property, fileName) {
+    const fileNode = {
+        'jcr:primaryType': 'nt:file',
+        'jcr:content': {
+            'jcr:data': `:file:${fileName}`,
+            'jcr:mimeType': 'text/plain',
+            'jcr:primaryType': 'nt:resource'
+        }
+    };
+    const example = JSON.stringify({ [filterName]: { [property]: fileName, [fileName]: fileNode } }, null, 4);
+    return `\nExample:\n${example.slice(2, -2)}\n` +
+        `The value ":file:${fileName}" refers to an external file named ${fileName} in the same directory as diff.json. ` +
+        `The .content.xml file needs to list this file as well, for example:\n` +
+        `<${fileName} jcr:primaryType="nt:file"/>\n` +
+        `For details, see "External File Support" at https://oak-indexing.github.io/oakTools/simplified.html#external-file-support`;
+}
+
 function hasInvalidNameChars(key) {
     return key.includes('-') || key.includes('/');
 }
@@ -235,6 +272,35 @@ function validateDiffIndex(parsed) {
         lines.push('validateTikaConfig: OK');
     }
 
+    let analyzerFilesFailed = false;
+    for (const k of keys) {
+        const idx = parsed[k];
+        if (!isObjectNode(idx) || !isObjectNode(idx.analyzers)) continue;
+        for (const [analyzerName, analyzer] of Object.entries(idx.analyzers)) {
+            if (!isObjectNode(analyzer)) continue;
+            for (const [group, filePropertiesByFilter] of Object.entries(ANALYZER_FILE_PROPERTIES)) {
+                if (!isObjectNode(analyzer[group])) continue;
+                for (const [filterName, filter] of Object.entries(analyzer[group])) {
+                    const fileProperties = filePropertiesByFilter[filterName];
+                    if (!fileProperties || !isObjectNode(filter)) continue;
+                    for (const property of fileProperties) {
+                        if (typeof filter[property] !== 'string') continue;
+                        const fileNames = filter[property].split(',').map(f => f.trim()).filter(f => f.length > 0);
+                        for (const fileName of fileNames) {
+                            if (isValidFileNode(filter[fileName])) continue;
+                            analyzerFilesFailed = true;
+                            const path = `analyzers/${analyzerName}/${group}/${filterName}`;
+                            lines.push(`validateAnalyzerFiles: FAIL "${k}" — ${fileName} is missing. It needs to be an "nt:file" child of ${path}, with a "jcr:content" child that has "jcr:data".${analyzerFileExample(filterName, property, fileName)}`);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!analyzerFilesFailed) {
+        lines.push('validateAnalyzerFiles: OK');
+    }
+
     let facetConfigFailed = false;
     for (const k of keys) {
         const idx = parsed[k];
@@ -256,7 +322,7 @@ function validateDiffIndex(parsed) {
         lines.push('validateFacetConfig: OK');
     }
 
-    const FULLY_CUSTOM_REQUIRED = ['evaluatePathRestrictions', 'includedPaths', 'queryPaths', 'async', 'compatVersion', 'tags', 'type', 'indexRules'];
+    const FULLY_CUSTOM_REQUIRED = ['evaluatePathRestrictions', 'includedPaths', 'queryPaths', 'async', 'compatVersion', 'type', 'indexRules'];
     const TAG_PATTERN = /^[a-zA-Z0-9_]+$/;
     function isValidAsync(v) {
         if (v === 'async') return true;
@@ -269,13 +335,15 @@ function validateDiffIndex(parsed) {
         if (Array.isArray(v)) return v.length > 0 && v.every(t => typeof t === 'string' && TAG_PATTERN.test(t));
         return false;
     }
-    let fullyCustomFailed = false;
+    let fullyCustomReported = false;
     for (const k of keys) {
         if (!k.includes('.')) continue;
         const idx = parsed[k];
         if (!idx || typeof idx !== 'object') continue;
         const issues = [];
         const missing = FULLY_CUSTOM_REQUIRED.filter(rk => !(rk in idx));
+        // Without tags, an index with selectionPolicy "tag" can never be used
+        if (!('tags' in idx) && idx.selectionPolicy === 'tag') missing.push('tags');
         if (missing.length > 0) issues.push(`missing required keys: ${missing.join(', ')}`);
         if ('async' in idx && !isValidAsync(idx.async)) issues.push(`async must be "async", ["async"], or ["async", "nrt"]`);
         if ('compatVersion' in idx && idx.compatVersion !== 2) issues.push(`compatVersion must be 2`);
@@ -285,11 +353,15 @@ function validateDiffIndex(parsed) {
         if ('type' in idx && idx.type !== 'lucene') issues.push(`type must be "lucene"`);
         if ('indexRules' in idx && (typeof idx.indexRules !== 'object' || idx.indexRules === null || Object.keys(idx.indexRules).length === 0)) issues.push(`indexRules must be an object with at least one child`);
         if (issues.length > 0) {
-            fullyCustomFailed = true;
+            fullyCustomReported = true;
             lines.push(`validateFullyCustomIndex: FAIL "${k}" — ${issues.join('; ')}`);
         }
+        if (!('tags' in idx) && idx.selectionPolicy !== 'tag') {
+            fullyCustomReported = true;
+            lines.push(`validateFullyCustomIndex: RECOMMENDATION "${k}" should have a "tags" property, and the queries using it should use this tag`);
+        }
     }
-    if (!fullyCustomFailed) {
+    if (!fullyCustomReported) {
         lines.push('validateFullyCustomIndex: OK');
     }
 

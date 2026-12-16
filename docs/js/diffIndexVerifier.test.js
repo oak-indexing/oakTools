@@ -354,6 +354,145 @@ runner.test('validateDoubleProperties should ignore unrelated strings and nodes 
     this.assertEqual(lines, ['validateDoubleProperties: OK']);
 });
 
+function validFullyCustomIndex() {
+    return {
+        async: ['async'],
+        compatVersion: 2,
+        evaluatePathRestrictions: true,
+        includedPaths: ['/content/dam'],
+        queryPaths: ['/content/dam'],
+        tags: 'customTag',
+        selectionPolicy: 'tag',
+        type: 'lucene',
+        indexRules: { 'sling:Folder': { properties: { test: { name: 'test', propertyIndex: true } } } }
+    };
+}
+
+runner.test('validateFullyCustomIndex should recommend, not require, tags', function() {
+    const idx = validFullyCustomIndex();
+    delete idx.tags;
+    delete idx.selectionPolicy;
+    const lines = validateDiffIndex({ 'enelCommon.media': idx })
+        .filter(l => l.startsWith('validateFullyCustomIndex'));
+    this.assertEqual(lines, [
+        'validateFullyCustomIndex: RECOMMENDATION "enelCommon.media" should have a "tags" property, and the queries using it should use this tag'
+    ]);
+});
+
+runner.test('validateFullyCustomIndex should report the tags recommendation together with other failures', function() {
+    const idx = validFullyCustomIndex();
+    delete idx.tags;
+    delete idx.selectionPolicy;
+    idx.compatVersion = 1;
+    const lines = validateDiffIndex({ 'acme.test': idx })
+        .filter(l => l.startsWith('validateFullyCustomIndex'));
+    this.assertEqual(lines, [
+        'validateFullyCustomIndex: FAIL "acme.test" — compatVersion must be 2',
+        'validateFullyCustomIndex: RECOMMENDATION "acme.test" should have a "tags" property, and the queries using it should use this tag'
+    ]);
+});
+
+runner.test('validateFullyCustomIndex should FAIL missing tags when selectionPolicy is tag', function() {
+    const idx = validFullyCustomIndex();
+    delete idx.tags;
+    const lines = validateDiffIndex({ 'acme.test': idx })
+        .filter(l => l.startsWith('validateFullyCustomIndex'));
+    this.assertEqual(lines, ['validateFullyCustomIndex: FAIL "acme.test" — missing required keys: tags']);
+});
+
+runner.test('validateFullyCustomIndex should be OK with tags', function() {
+    const lines = validateDiffIndex({ 'acme.test': validFullyCustomIndex() })
+        .filter(l => l.startsWith('validateFullyCustomIndex'));
+    this.assertEqual(lines, ['validateFullyCustomIndex: OK']);
+});
+
+function fileNode(fileName) {
+    return {
+        'jcr:primaryType': 'nt:file',
+        'jcr:content': {
+            'jcr:data': `:file:${fileName}`,
+            'jcr:mimeType': 'text/plain',
+            'jcr:primaryType': 'nt:resource'
+        }
+    };
+}
+
+function analyzerFileLines(filters) {
+    return validateDiffIndex({
+        'acme.media': { analyzers: { default: { tokenizer: { name: 'Classic' }, filters } } }
+    }).filter(l => l.startsWith('validateAnalyzerFiles'));
+}
+
+runner.test('validateAnalyzerFiles should FAIL when referenced files are missing, with an example', function() {
+    const lines = analyzerFileLines({
+        LowerCase: {},
+        Synonym: { synonyms: 'synonym.txt' },
+        Stop: { words: 'stopwords.txt' }
+    });
+    this.assertEqual(lines.length, 2);
+    this.assertEqual(lines[0].startsWith('validateAnalyzerFiles: FAIL "acme.media" — synonym.txt is missing. It needs to be an "nt:file" child of analyzers/default/filters/Synonym'), true);
+    this.assertEqual(lines[0].includes('"jcr:data": ":file:synonym.txt"'), true);
+    this.assertEqual(lines[0].includes('<synonym.txt jcr:primaryType="nt:file"/>'), true);
+    this.assertEqual(lines[0].endsWith('For details, see "External File Support" at https://oak-indexing.github.io/oakTools/simplified.html#external-file-support'), true);
+    this.assertEqual(lines[1].startsWith('validateAnalyzerFiles: FAIL "acme.media" — stopwords.txt is missing. It needs to be an "nt:file" child of analyzers/default/filters/Stop'), true);
+});
+
+runner.test('validateAnalyzerFiles should PASS when referenced files exist', function() {
+    const lines = analyzerFileLines({
+        LowerCase: {},
+        Synonym: { ignoreCase: true, synonyms: 'synonym.txt', 'synonym.txt': fileNode('synonym.txt') },
+        Stop: { words: 'stop1.txt, stop2.txt', 'stop1.txt': fileNode('stop1.txt'), 'stop2.txt': fileNode('stop2.txt') },
+        HunspellStem: { dictionary: 'en_gb.dic', affix: 'en_gb.aff', 'en_gb.dic': fileNode('en_gb.dic'), 'en_gb.aff': fileNode('en_gb.aff') }
+    });
+    this.assertEqual(lines, ['validateAnalyzerFiles: OK']);
+});
+
+runner.test('validateAnalyzerFiles should check each file of comma-separated and multi-file filters', function() {
+    const lines = analyzerFileLines({
+        Stop: { words: 'stop1.txt, stop2.txt', 'stop1.txt': fileNode('stop1.txt') },
+        HunspellStem: { dictionary: 'en_gb.dic', affix: 'en_gb.aff', 'en_gb.dic': fileNode('en_gb.dic') }
+    });
+    this.assertEqual(lines.length, 2);
+    this.assertEqual(lines[0].includes('— stop2.txt is missing.'), true);
+    this.assertEqual(lines[1].includes('— en_gb.aff is missing.'), true);
+});
+
+runner.test('validateAnalyzerFiles should FAIL file nodes that are not nt:file with jcr:content/jcr:data', function() {
+    const wrongType = fileNode('synonym.txt');
+    wrongType['jcr:primaryType'] = 'nt:unstructured';
+    const noContent = fileNode('synonym.txt');
+    delete noContent['jcr:content'];
+    const noData = fileNode('synonym.txt');
+    delete noData['jcr:content']['jcr:data'];
+    for (const node of [wrongType, noContent, noData, 'synonym.txt', {}]) {
+        const lines = analyzerFileLines({ Synonym: { synonyms: 'synonym.txt', 'synonym.txt': node } });
+        this.assertEqual(lines.length, 1, `for ${JSON.stringify(node)}`);
+        this.assertEqual(lines[0].startsWith('validateAnalyzerFiles: FAIL "acme.media" — synonym.txt is missing.'), true);
+    }
+});
+
+runner.test('validateAnalyzerFiles should check the mapping file of the Mapping charFilter', function() {
+    const check = charFilters => validateDiffIndex({
+        'acme.media': { analyzers: { default: { tokenizer: { name: 'Classic' }, charFilters } } }
+    }).filter(l => l.startsWith('validateAnalyzerFiles'));
+    const lines = check({ HTMLStrip: {}, Mapping: { mapping: 'mapping-ISOLatin1Accent.txt' } });
+    this.assertEqual(lines.length, 1);
+    this.assertEqual(lines[0].startsWith('validateAnalyzerFiles: FAIL "acme.media" — mapping-ISOLatin1Accent.txt is missing. It needs to be an "nt:file" child of analyzers/default/charFilters/Mapping'), true);
+    this.assertEqual(lines[0].includes('"mapping": "mapping-ISOLatin1Accent.txt"'), true);
+    this.assertEqual(check({
+        Mapping: { mapping: 'mapping-ISOLatin1Accent.txt', 'mapping-ISOLatin1Accent.txt': fileNode('mapping-ISOLatin1Accent.txt') }
+    }), ['validateAnalyzerFiles: OK']);
+    this.assertEqual(check({ HTMLStrip: {}, Mapping: {} }), ['validateAnalyzerFiles: OK']);
+});
+
+runner.test('validateAnalyzerFiles should also check customizations of OOTB indexes', function() {
+    const lines = validateDiffIndex({
+        damAssetLucene: { analyzers: { default: { filters: { Synonym: { synonyms: 'synonym.txt' } } } } }
+    }).filter(l => l.startsWith('validateAnalyzerFiles'));
+    this.assertEqual(lines.length, 1);
+    this.assertEqual(lines[0].startsWith('validateAnalyzerFiles: FAIL "damAssetLucene" — synonym.txt is missing.'), true);
+});
+
 // Run the tests
 if (require.main === module) {
     runner.run().catch(console.error);
